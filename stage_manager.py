@@ -25,6 +25,7 @@ def get_ssl_context():
 
 WORKING_DIR = os.path.dirname(os.path.abspath(__file__))
 STAGED_GAMES_FILE = os.path.join(WORKING_DIR, "output", "staged_games.json")
+STAGED_GAMES_ARCHIVE_FILE = os.path.join(WORKING_DIR, "output", "staged_games_archive.json")
 
 # Health check constants
 MAX_STAGING_AGE_HOURS = 120  # 5 days = 120 hours
@@ -161,6 +162,17 @@ def verify_staged_batch_health(date_str, run_http_probe=True):
     Verifies all tables for a specific date in staged_games.json.
     Returns dict with 'all_healthy' (bool), 'table_results' (list), and 'summary' (str).
     """
+    try:
+        if datetime.date.fromisoformat(date_str) < datetime.date.today():
+            return {
+                "all_healthy": True,
+                "date": date_str,
+                "tables": [],
+                "reason": "Past date (skipped health probe)"
+            }
+    except Exception:
+        pass
+
     staged = load_staged_games()
     entry = staged.get(date_str)
     if not entry:
@@ -209,8 +221,65 @@ def verify_staged_batch_health(date_str, run_http_probe=True):
         "tables": table_results
     }
 
+def archive_staged_entries(entries_dict):
+    """Appends pruned entries to the archive file so a permanent record is preserved."""
+    if not entries_dict:
+        return
+    try:
+        archive = {}
+        if os.path.exists(STAGED_GAMES_ARCHIVE_FILE):
+            with open(STAGED_GAMES_ARCHIVE_FILE, "r", encoding="utf-8") as f:
+                archive = json.load(f)
+        now_iso = datetime.datetime.now().isoformat()
+        for d, data in entries_dict.items():
+            data["archived_at"] = now_iso
+            archive[d] = data
+        os.makedirs(os.path.dirname(STAGED_GAMES_ARCHIVE_FILE), exist_ok=True)
+        temp_file = STAGED_GAMES_ARCHIVE_FILE + ".tmp"
+        with open(temp_file, "w", encoding="utf-8") as f:
+            json.dump(archive, f, indent=4)
+        os.replace(temp_file, STAGED_GAMES_ARCHIVE_FILE)
+    except Exception as e:
+        print(f"[StageManager] Error saving to archive: {e}", file=sys.stderr)
+
+def prune_completed_staged_games():
+    """
+    Self-cleansing: Automatically archives and removes past/completed staged games from the active queue.
+    Prunes entries if:
+    1. Status is 'announced' or 'completed' and the scheduled date has passed (date < today).
+    2. Any entry whose scheduled date has passed by more than 1 day (date < yesterday).
+    Returns list of pruned dates.
+    """
+    staged = load_staged_games()
+    if not staged:
+        return []
+
+    today = datetime.date.today()
+    yesterday = today - datetime.timedelta(days=1)
+
+    pruned = {}
+    for date_str, entry in list(staged.items()):
+        try:
+            entry_date = datetime.date.fromisoformat(date_str)
+        except Exception:
+            continue
+
+        status = entry.get("status", "staged")
+        if status in ("announced", "completed") and entry_date < today:
+            pruned[date_str] = staged.pop(date_str)
+        elif entry_date < yesterday:
+            pruned[date_str] = staged.pop(date_str)
+
+    if pruned:
+        save_staged_games(staged)
+        archive_staged_entries(pruned)
+        print(f"[StageManager] Self-cleansed {len(pruned)} past/completed game night(s) from staged queue: {list(pruned.keys())}")
+
+    return list(pruned.keys())
+
 def get_staged_queue_summary():
     """Returns a list of all staged entries sorted by date with health badges."""
+    prune_completed_staged_games()
     staged = load_staged_games()
     now = datetime.datetime.now()
     summary = []
@@ -285,16 +354,20 @@ def add_or_update_staged_day(date_str, day_name, tables_list, description=None):
     return staged[date_str]
 
 def purge_staged_day(date_str):
-    """Purges a specific date from the staging queue."""
+    """Purges a specific date from the staging queue and archives it."""
     staged = load_staged_games()
     if date_str in staged:
         removed = staged.pop(date_str)
         save_staged_games(staged)
+        archive_staged_entries({date_str: removed})
         return True, removed
     return False, None
 
 def purge_all_staged():
-    """Purges all staged games."""
+    """Purges all staged games and archives them."""
+    staged = load_staged_games()
+    if staged:
+        archive_staged_entries(staged)
     save_staged_games({})
     return True
 
@@ -305,6 +378,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify", type=str, help="Verify health of staged games for YYYY-MM-DD")
     parser.add_argument("--purge", type=str, help="Purge staged games for YYYY-MM-DD")
     parser.add_argument("--purge-all", action="store_true", help="Purge all staged games")
+    parser.add_argument("--prune", action="store_true", help="Self-cleansing: archive and purge past/completed staged games")
     args = parser.parse_args()
 
     if args.list:
@@ -317,5 +391,8 @@ if __name__ == "__main__":
     elif args.purge_all:
         purge_all_staged()
         print("Purged all staged games.")
+    elif args.prune:
+        pruned = prune_completed_staged_games()
+        print(f"Pruned completed games: {pruned}")
     else:
         parser.print_help()

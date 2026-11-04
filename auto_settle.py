@@ -130,6 +130,7 @@ def main():
     # 2. Check CLI overrides
     game_ids = []
     description = ""
+    settle_date = None
     args = sys.argv[1:]
     is_manual_override = False
     
@@ -158,6 +159,7 @@ def main():
         # Prevent reconciling outdated games (e.g. if the previous night's game run failed)
         yesterday = (datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
         game_date = game_history.get("date")
+        settle_date = game_date
         if game_date != yesterday and "--force" not in sys.argv:
             print(f"Skipping settlement: Last created game date ({game_date}) does not match yesterday's date ({yesterday}).")
             print("To force settlement of older games, run with: python3 auto_settle.py --force")
@@ -234,6 +236,16 @@ def main():
     else:
         send_email(subject, report_html)
         post_to_discord(subject, report_html)
+
+    # 5. Automatically self-clean completed game night from staging queue
+    try:
+        import stage_manager
+        if settle_date:
+            stage_manager.purge_staged_day(settle_date)
+            print(f"[AutoSettle] Purged settled game date {settle_date} from staged games queue.")
+        stage_manager.prune_completed_staged_games()
+    except Exception as e:
+        print(f"[AutoSettle] Note: Staged games queue cleanup skipped or failed: {e}")
     
     # Automatically backup outputs to Google Drive
     sync_to_google_drive()

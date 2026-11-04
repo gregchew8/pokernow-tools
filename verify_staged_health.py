@@ -104,8 +104,11 @@ def send_discord_alert(content):
 
 def run_health_check(force_alert=False):
     import stage_manager
+    # Self-clean past/completed games prior to running verification
+    stage_manager.prune_completed_staged_games()
     staged = stage_manager.load_staged_games()
     now_str = datetime.datetime.now().strftime("%A, %b %d %I:%M %p")
+    today = datetime.date.today()
     
     if not staged:
         print(f"[HealthMonitor] [{now_str}] No staged games found in queue. Nothing to verify.")
@@ -115,9 +118,25 @@ def run_health_check(force_alert=False):
     issues = []
     summary_report = []
 
-    print(f"[HealthMonitor] [{now_str}] Running automated health verification on {len(staged)} staged day(s)...")
+    # Only verify future, unannounced staged games
+    active_dates = []
+    for d, entry in sorted(staged.items()):
+        try:
+            if datetime.date.fromisoformat(d) < today:
+                continue
+        except Exception:
+            continue
+        if entry.get("status") == "announced":
+            continue
+        active_dates.append(d)
 
-    for day_idx, date_str in enumerate(sorted(staged.keys())):
+    if not active_dates:
+        print(f"[HealthMonitor] [{now_str}] No active upcoming staged games to verify.")
+        return 0
+
+    print(f"[HealthMonitor] [{now_str}] Running automated health verification on {len(active_dates)} upcoming day(s)...")
+
+    for day_idx, date_str in enumerate(active_dates):
         if day_idx > 0:
             time.sleep(3.0)  # 3.0s pacing between day batches
         entry = staged[date_str]
