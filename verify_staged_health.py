@@ -254,8 +254,13 @@ def run_health_check(force_alert=False):
         log_activity("Staged Health Alert", f"{len(issues)} issue(s) detected: {issue_summary}")
         return 1
     else:
-        print(f"[HealthMonitor] ✅ [{now_str}] Health check passed: All {total_tables} staged tables across {len(staged)} day(s) are active and verified.")
-        log_activity("Staged Health Check", f"Verified {total_tables} table(s) across {len(staged)} day(s) - all active and healthy")
+        blocked_count = sum(1 for item in summary_report if "403" in item.get("reason", ""))
+        if blocked_count > 0:
+            print(f"[HealthMonitor] ✅ [{now_str}] Health check passed: All {total_tables} staged tables across {len(active_dates)} day(s) passed age verification ({blocked_count} HTTP probe(s) blocked by Cloudflare 403).")
+            log_activity("Staged Health Check", f"Age-verified {total_tables} table(s) across {len(active_dates)} day(s) ({blocked_count} probe(s) gated by 403)")
+        else:
+            print(f"[HealthMonitor] ✅ [{now_str}] Health check passed: All {total_tables} staged tables across {len(active_dates)} day(s) are active and verified.")
+            log_activity("Staged Health Check", f"Verified {total_tables} table(s) across {len(active_dates)} day(s) - all active and healthy")
         return 0
 
 if __name__ == "__main__":

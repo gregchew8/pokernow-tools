@@ -3968,11 +3968,19 @@ class WebUIHandler(BaseHTTPRequestHandler):
                         vBadge.style.cursor = 'help';
                         if (day.is_verified) {
                             if (day.all_healthy) {
-                                vBadge.style.background = 'rgba(16, 185, 129, 0.15)';
-                                vBadge.style.color = '#34d399';
-                                vBadge.style.border = '1px solid rgba(16, 185, 129, 0.3)';
-                                vBadge.textContent = '🛡️ Verified';
-                                vBadge.title = `Last verified: ${day.verified_at} • All tables active & responsive on Poker Now`;
+                                if (day.probe_blocked) {
+                                    vBadge.style.background = 'rgba(56, 189, 248, 0.15)';
+                                    vBadge.style.color = '#7dd3fc';
+                                    vBadge.style.border = '1px solid rgba(56, 189, 248, 0.35)';
+                                    vBadge.textContent = '🛡️ Age Verified';
+                                    vBadge.title = `Last checked: ${day.verified_at} • Within 5-day safe window (HTTP probe blocked by Cloudflare 403)`;
+                                } else {
+                                    vBadge.style.background = 'rgba(16, 185, 129, 0.15)';
+                                    vBadge.style.color = '#34d399';
+                                    vBadge.style.border = '1px solid rgba(16, 185, 129, 0.3)';
+                                    vBadge.textContent = '🛡️ Verified';
+                                    vBadge.title = `Last verified: ${day.verified_at} • All tables active & responsive on Poker Now`;
+                                }
                             } else {
                                 vBadge.style.background = 'rgba(239, 68, 68, 0.15)';
                                 vBadge.style.color = '#fca5a5';
@@ -4064,8 +4072,13 @@ class WebUIHandler(BaseHTTPRequestHandler):
                                 if (tRes) {
                                     if (tRes.healthy) {
                                         checkIcon = '✓ ';
-                                        pill.style.border = '1px solid rgba(16, 185, 129, 0.35)';
-                                        pill.title = `Active & Healthy • Last verified: ${day.verified_at || 'Recently'}`;
+                                        if (tRes.probe_blocked || tRes.status_code === 403) {
+                                            pill.style.border = '1px solid rgba(56, 189, 248, 0.35)';
+                                            pill.title = `${tRes.reason || 'Age verified'} • Last checked: ${day.verified_at || 'Recently'}`;
+                                        } else {
+                                            pill.style.border = '1px solid rgba(16, 185, 129, 0.35)';
+                                            pill.title = `Active & Healthy • Last verified: ${day.verified_at || 'Recently'}`;
+                                        }
                                     } else {
                                         checkIcon = '⚠️ ';
                                         pill.style.border = '1px solid rgba(239, 68, 68, 0.6)';

@@ -121,6 +121,18 @@ def check_single_game_health(game_id, staged_at_str=None):
             }
 
     except urllib.error.HTTPError as he:
+        if he.code == 403:
+            # Cloudflare bot protection gates non-browser HTTP probes with 403.
+            # This does not mean the room expired (expired rooms return 404/410,
+            # redirect away from /games/<id>, or render "game has expired").
+            # Age check above already validated the 5-day safety window.
+            return {
+                "healthy": True,
+                "probe_blocked": True,
+                "reason": "Age verified (HTTP probe blocked by Cloudflare 403)",
+                "status_code": 403
+            }
+
         if he.code == 429:
             # Poker Now rate limiter: back off 5 seconds and retry once
             time.sleep(5.0)
@@ -138,6 +150,7 @@ def check_single_game_health(game_id, staged_at_str=None):
             # If still rate-limited, the room is active but Poker Now is throttling requests. Do not alert as failed.
             return {
                 "healthy": True,
+                "probe_blocked": True,
                 "reason": "OK (room active, throttled by rate limit)",
                 "status_code": 429
             }
@@ -308,9 +321,16 @@ def get_staged_queue_summary():
         verified_at = None
         is_verified = False
         all_healthy = True
+        probe_blocked = False
         if last_check and isinstance(last_check, dict) and last_check.get("checked_at"):
             is_verified = True
             all_healthy = bool(last_check.get("all_healthy", True))
+            results = last_check.get("results", [])
+            if isinstance(results, list):
+                probe_blocked = any(
+                    r.get("probe_blocked") or r.get("status_code") == 403
+                    for r in results if isinstance(r, dict)
+                )
             try:
                 dt = datetime.datetime.fromisoformat(last_check["checked_at"])
                 verified_at = dt.strftime("%b %d, %I:%M %p")
@@ -330,7 +350,8 @@ def get_staged_queue_summary():
             "last_health_check": last_check,
             "verified_at": verified_at,
             "is_verified": is_verified,
-            "all_healthy": all_healthy
+            "all_healthy": all_healthy,
+            "probe_blocked": probe_blocked
         })
 
     return summary
